@@ -68,7 +68,6 @@ import requests
 import uvicorn
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Request
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from mistralai.client import Mistral  # mistralai>=3: class lives in mistralai.client
 
 from utils import digest, google, usage  # eigen modules in utils/ (stap 9, 9.5, agenda)
@@ -97,29 +96,8 @@ TELEGRAM_CHAT_ID = int(os.environ["TELEGRAM_CHAT_ID"]) if os.environ.get("TELEGR
 
 app = FastAPI(title="PersonalAgent")
 
-# ---- stap 9: de dagelijkse digest om 08:00 Europe/Amsterdam ----
-# Lokaal vuurt dit zolang de server draait; op de Fly-deploy (stap 11) wordt
-# dit vervangen door een machine-schedule die de machine even wakker maakt.
-digest_scheduler = AsyncIOScheduler(timezone="Europe/Amsterdam")
-
-
-@app.on_event("startup")
-async def start_digest_schedule() -> None:
-    async def run_daily_digest() -> None:
-        if not TELEGRAM_CHAT_ID:
-            print("[digest] TELEGRAM_CHAT_ID niet gezet in .env - digest overgeslagen")
-            return
-        now = datetime.now(TZ)
-        # Mail-gedeelte om de 3 dagen (deterministisch en herstart-proof),
-        # agenda blijft dagelijks
-        include_mail = now.timetuple().tm_yday % 3 == 0
-        send_telegram(
-            TELEGRAM_CHAT_ID,
-            digest.build_daily_digest(include_mail=include_mail),
-        )
-
-    digest_scheduler.add_job(run_daily_digest, "cron", hour=8, minute=0, id="daily_digest")
-    digest_scheduler.start()
+# De dagelijkse digest (08:00 Europe/Amsterdam) draait via cron-job.org die
+# POST /digest aanroept - zie AGENTS.md. Geen in-app scheduler meer.
 
 
 # --------------------------- telegram send ---------------------------
@@ -175,6 +153,11 @@ PENDING_BOOKING: dict = {}
 # beantwoorden van tegenvragen). Key = chat_id, waarde = lijst {role, content}.
 # Verdwijnt ook bij herstart.
 CHAT_HISTORY: dict = {}
+
+# Een unsubscribe die wacht op bevestiging ("ja, kill <naam>") - stap 9c.
+# Code-level confirm-gate: nooit op basis van één bericht zonder expliciete
+# bevestiging. Key = chat_id, waarde = {"zoekterm": str}. Verdwijnt bij herstart.
+PENDING_UNSUBSCRIBE: dict = {}
 
 
 def ask_mistral(messages: list) -> tuple[str, "str | None"]:
@@ -286,6 +269,30 @@ def handle_message(
     """Stap 8: 1 model-call die het bericht classificeert EN beantwoordt
     (JSON). Afspraak met volledige data boekt meteen; ontbrekende data
     geeft een tegenvraag; een conflict start een bevestigings-flow."""
+    # ---- stap 9c: unsubscribe via Gmail, met code-level confirm-gate ----
+    if chat_id is not None:
+        low = text.lower().strip()
+        if chat_id in PENDING_UNSUBSCRIBE:
+            z = PENDING_UNSUBSCRIBE.pop(chat_id)["zoekterm"]
+            if low == "ja" or f"kill {z}" in low or "ja, kill" in low or "doe maar" in low or "ga je gang" in low:
+                try:
+                    token = google.get_access_token()
+                    return google.unsubscribe_sender(token, z)
+                except SystemExit:
+                    return "Sorry, Gmail liet het afweten tijdens het unsubscriben (check de serverlogs)."
+            if low in ("nee", "nop") or "annuleer" in low or "liever niet" in low or "cancel" in low:
+                return "Oké, niks verstuurd."
+            # iets anders: pending laten vallen, bericht normaal afhandelen
+        else:
+            m = re.match(r"(?:kill afzender|unsubscribe|uitschrijven)\s+(.+)", low)
+            if m:
+                z = m.group(1).strip()
+                PENDING_BOOKING.pop(chat_id, None)
+                PENDING_UNSUBSCRIBE[chat_id] = {"zoekterm": z}
+                return (f"Je wilt '{z}' unsubscriben: ik verstuur dan de unsubscribe-mail "
+                        f"via Gmail en label recente berichten van die afzender als SPAM. "
+                        f"Bevestig met: 'ja, kill {z}'")
+
     if mistral_client is None:
         return text  # nog geen API key: step 6 echo-gedrag
 
@@ -495,8 +502,15 @@ async def telegram_webhook(
 
 
 @app.post("/agent")
-async def agent_endpoint(request: Request) -> dict:
-    """Question in, answer out. This is what the Siri shortcut will call."""
+async def agent_endpoint(
+    request: Request,
+    x_telegram_bot_api_secret_token: str = Header(default=""),
+) -> dict:
+    """Question in, answer out. Dit is wat de Siri-shortcut aanroept.
+    Vereist dezelfde secret-token header als de andere endpoints (side-effect:
+    kost Mistral-credits). Vraag + antwoord gaan ook als kopie naar Telegram."""
+    if x_telegram_bot_api_secret_token != TELEGRAM_WEBHOOK_SECRET:
+        raise HTTPException(status_code=403, detail="forbidden")
     try:
         body = await request.json()
         question = body.get("text", "") if isinstance(body, dict) else ""
@@ -507,7 +521,11 @@ async def agent_endpoint(request: Request) -> dict:
         raise HTTPException(status_code=400, detail="no question provided")
 
     # Stap 8: chat of boeken (geen chat_id -> geen bevestigings-flow)
-    return {"answer": handle_message(question)}
+    answer = handle_message(question)
+    # Stap 13: kopie naar Telegram zodat je het gesprek daar terugziet
+    if TELEGRAM_CHAT_ID:
+        send_telegram(TELEGRAM_CHAT_ID, f"🎙️ Via Siri: {question}\n\n{answer}")
+    return {"answer": answer}
 
 
 @app.post("/digest")

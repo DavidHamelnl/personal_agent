@@ -41,7 +41,7 @@ cron-job.org ──POST /digest──┘   (Mon/Wed/Sat 08:00 Europe/Amsterdam)
 |---|---|---|
 | GET | `/` | Health check → `{"status": "ok"}` |
 | POST | `/telegram/webhook` | Telegram webhook (requires `X-Telegram-Bot-Api-Secret-Token` header) |
-| POST | `/agent` | Ask a question: body `{"text": "..."}` → `{"answer": "..."}` |
+| POST | `/agent` | Ask a question: body `{"text": "..."}` → `{"answer": "..."}`. Requires the `X-Telegram-Bot-Api-Secret-Token` header; Q&A is also copied to Telegram |
 | POST | `/digest` | Trigger the digest now (requires the same secret header; used by cron-job.org) |
 
 ## Telegram Commands
@@ -103,6 +103,21 @@ curl "https://api.telegram.org/bot<TOKEN>/setWebhook" \
   -d "url=https://<trycloudflare-url>/telegram/webhook" \
   -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>"
 ```
+
+## Siri shortcut (iOS)
+
+Create a shortcut named **agent** on your iPhone:
+
+1. **Dictate Text** (or *Ask for Input* with text) → this is your question
+2. **Get Contents of URL**:
+   - URL: `https://david-personalagent.fly.dev/agent`
+   - Method: `POST`
+   - Header: `X-Telegram-Bot-Api-Secret-Token` = your `TELEGRAM_WEBHOOK_SECRET` value
+   - Request Body: JSON → `{"text": <Dictated Text>}`
+3. **Get Dictionary Value**: key `answer` from the Contents of URL
+4. **Speak Text**: the dictionary value (reads the answer aloud)
+
+The server also posts a copy of the question + answer to your Telegram, so the conversation is visible there. Add the shortcut to your home screen or Siri ("Hey Siri, agent").
 
 ## Deployment (Fly.io)
 

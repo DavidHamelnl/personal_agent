@@ -200,6 +200,7 @@ def build_daily_digest(include_mail: bool = True) -> str:
             lines.append("  Abonnementen om te killen:")
             for sender, info in sorted(by_sender.items(), key=lambda kv: -kv[1]["count"]):
                 lines.append(f"  - {sender} ({info['count']}x deze week): {info['link']}")
+            lines.append("  Reageer met 'kill afzender <naam>' om direct te unsubscriben (stap 9c).")
         else:
             lines.append("  Geen abonnementsmail deze week. Clean!")
 

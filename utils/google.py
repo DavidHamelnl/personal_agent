@@ -28,9 +28,12 @@ Setup (one time):
 Expected result: a readable digest of today's agenda + unread mail in your terminal.
 """
 
+import base64
 import os
 import sys
 from datetime import datetime, timedelta
+from email.message import EmailMessage
+from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import requests
@@ -178,6 +181,7 @@ def _fetch_mail(token: str, query: str, max_results: int) -> list:
         headers = {h["name"]: h["value"] for h in detail_json["payload"]["headers"]}
         messages.append(
             {
+                "id": item["id"],
                 "from": headers.get("From", "?"),
                 "subject": headers.get("Subject", "(no subject)"),
                 "date": headers.get("Date", "?"),
@@ -196,6 +200,98 @@ def get_unread_mail(token: str, max_results: int = 20) -> list:
 def get_week_mails(token: str, max_results: int = 50) -> list:
     """Stap 9b: alle mail van de laatste 7 dagen (voor het maandagse opruimblok)."""
     return _fetch_mail(token, "newer_than:7d", max_results)
+
+
+def send_mail(token: str, to: str, subject: str, body: str) -> dict:
+    """Stap 9c: verstuur een mail via Gmail (unsubscribe-mailto)."""
+    msg = EmailMessage()
+    msg["From"] = "me"
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg.set_content(body)
+    raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
+    response = requests.post(
+        "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        json={"raw": raw},
+        headers=_auth_headers(token),
+        timeout=30,
+    )
+    if response.status_code != 200:
+        print("Gmail send error:", response.status_code, response.text)
+        raise SystemExit(1)
+    return response.json()
+
+
+def label_messages_spam(token: str, message_ids: list) -> int:
+    """Stap 9c vangnet: label berichten als SPAM. Geeft aantal gelabeld."""
+    n = 0
+    for mid in message_ids:
+        response = requests.post(
+            f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{mid}/modify",
+            json={"addLabelIds": ["SPAM"]},
+            headers=_auth_headers(token),
+            timeout=30,
+        )
+        if response.status_code == 200:
+            n += 1
+        else:
+            print("Gmail modify error:", response.status_code, response.text)
+    return n
+
+
+def _parse_unsubscribe_links(raw: str) -> tuple:
+    """List-Unsubscribe header -> (mailto-link, http-link), elk evt. None."""
+    mailto = None
+    http = None
+    for part in raw.split(","):
+        part = part.strip().strip("<>")
+        low = part.lower()
+        if low.startswith("mailto:") and mailto is None:
+            mailto = part
+        elif low.startswith("http") and http is None:
+            http = part
+    return mailto, http
+
+
+def unsubscribe_sender(token: str, query: str) -> str:
+    """Stap 9c: unsubscribe bij een afzender uit de mail van de laatste 7 dagen.
+    Verstuurt de mailto uit List-Unsubscribe (of best-effort http-GET) en labelt
+    alle recente berichten van die afzender als SPAM (vangnet). Geen model-call."""
+    q = query.lower().strip()
+    mails = [m for m in _fetch_mail(token, "newer_than:7d", 50) if m.get("unsubscribe")]
+    matches = [m for m in mails if q in m["from"].lower()]
+    if not matches:
+        return f"Geen afzender gevonden voor '{query}' in de mail van de laatste 7 dagen."
+
+    naam = matches[0]["from"].split("<")[0].strip() or matches[0]["from"]
+    mailto, http = _parse_unsubscribe_links(matches[0]["unsubscribe"])
+
+    acted = []
+    if mailto:
+        parsed = urlparse(mailto)
+        addr = parsed.path
+        params = parse_qs(parsed.query)
+        subject = (params.get("subject") or ["unsubscribe"])[0]
+        body = (params.get("body") or [""])[0]
+        try:
+            send_mail(token, addr, subject, body or f"Please unsubscribe {addr}")
+            acted.append(f"unsubscribe-mail verstuurd naar {addr}")
+        except SystemExit:
+            return f"Kon de unsubscribe-mail naar {addr} niet versturen (check de serverlogs)."
+    if http:
+        try:
+            r = requests.get(http, timeout=15)
+            acted.append(f"unsubscribe-link geopend (HTTP {r.status_code})")
+        except Exception as exc:
+            acted.append(f"unsubscribe-link kon niet worden geopend ({exc})")
+    if not acted:
+        return f"Geen geldige unsubscribe-link gevonden voor {naam}."
+
+    spam_n = label_messages_spam(token, [m["id"] for m in matches])
+    return (
+        f"✅ Ge-unsubscribed bij {naam}: " + "; ".join(acted) +
+        f". {spam_n} bestaand bericht(en) als SPAM gelabeld."
+    )
 
 
 def build_digest(events: list, mails: list) -> str:

@@ -8,7 +8,6 @@ authors = [
 ]
 requires-python = ">=3.9"
 dependencies = [
-    "apscheduler>=3.11.3",
     "fastapi>=0.128.8",
     "google-auth-oauthlib>=1.3.1",
     "mistralai>=1.10.0",
