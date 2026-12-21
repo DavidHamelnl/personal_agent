@@ -1,0 +1,33 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# macOS
+.DS_Store
+
+# secrets - never in the image
+.env
+credentials/
+
+# data en venv: horen niet in de image
+usage.db
+.venv
+
+#Other
+google_oauth_login.py
+.lock
+CACHEDIR.TAG
+
+# not needed at runtime
+.python-version
+README.md
+CHANGELOG.md
+fly.toml
+
+#MARKDOWN files
+AGENTS.md
+PLANNING.md

@@ -1,0 +1,28 @@
+[project]
+name = "agent"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "DavidHamel", email = "davidhamelnl@gmail.com" }
+]
+requires-python = ">=3.9"
+dependencies = [
+    "apscheduler>=3.11.3",
+    "fastapi>=0.128.8",
+    "google-auth-oauthlib>=1.3.1",
+    "mistralai>=1.10.0",
+    "python-dotenv>=1.2.1",
+    "requests>=2.32.5",
+    "uvicorn>=0.39.0",
+]
+
+[project.scripts]
+agent = "agent:main"
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+package = false
