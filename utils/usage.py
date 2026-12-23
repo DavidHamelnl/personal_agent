@@ -6,6 +6,7 @@ What this file does:
       tabel `usage` (ts, date, model, input_tokens, output_tokens, euros)
     - Elke Mistral-call wordt weggeschreven met de ECHTE usage-cijfers uit de
       API-response (server.py en digest.py roepen record() na elke call)
+    - Tool-calls komen in `tool_calls` met status/latency en zonder URL's of queries
     - Euros berekend met PRICES (per miljoen tokens, input/output)
     - Drempel: zodra er sinds de laatste alert weer 1 euro is verbruikt, geeft
       record() een Telegram-waarschuwing terug (breakdown per model + maandtotaal)
@@ -24,6 +25,7 @@ Setup:
     3. In utils/digest.py: de classify-call logt ook mee
 """
 
+import json
 import os
 import sqlite3
 import threading
@@ -69,6 +71,16 @@ def _connect() -> sqlite3.Connection:
     con.execute(
         "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)"
     )
+    con.execute(
+        """CREATE TABLE IF NOT EXISTS tool_calls (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               ts TEXT NOT NULL,
+               chat_id TEXT,
+               name TEXT NOT NULL,
+               status TEXT NOT NULL,
+               latency_ms REAL NOT NULL,
+               metadata TEXT NOT NULL DEFAULT '{}')"""
+    )
     return con
 
 
@@ -93,6 +105,36 @@ def record(model: str, input_tokens: int, output_tokens: int) -> str | None:
         finally:
             con.close()
     return alert
+
+
+def record_tool(
+    name: str,
+    status: str,
+    latency_ms: float,
+    chat_id: int | None = None,
+    metadata: dict | None = None,
+) -> None:
+    """Log een tool-call zonder URL's, queries of andere gevoelige argumenten."""
+    now = datetime.now(TZ)
+    with _lock:
+        con = _connect()
+        try:
+            con.execute(
+                """INSERT INTO tool_calls
+                   (ts, chat_id, name, status, latency_ms, metadata)
+                   VALUES (?,?,?,?,?,?)""",
+                (
+                    now.isoformat(),
+                    str(chat_id) if chat_id is not None else None,
+                    name,
+                    status,
+                    latency_ms,
+                    json.dumps(metadata or {}, ensure_ascii=False),
+                ),
+            )
+            con.commit()
+        finally:
+            con.close()
 
 
 def _threshold_check(con: sqlite3.Connection) -> str | None:

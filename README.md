@@ -11,6 +11,7 @@ Built with FastAPI, the Mistral AI API, Google Calendar/Gmail APIs, and deployed
 - **Morning digest** — every Mon/Wed/Sat at 08:00 (Europe/Amsterdam) you get your agenda and unread mail, with newsletters flagged as skippable and a Monday cleanup block listing subscriptions to kill
 - **Cost tracking** — every Mistral API call is logged to SQLite; you get a Telegram alert at each €1 spent, and `/cost` shows the current spend
 - **Multi-model** — switch between Mistral small/medium/large live with `/model`
+- **Tools** — safe AST-based calculations and optional web search/page opening with source citations; web tools are feature-flagged off by default
 - **Siri shortcut endpoint** — `POST /agent` accepts plain text and returns an answer (for iOS Shortcuts integration)
 
 ## Architecture
@@ -21,7 +22,9 @@ Telegram ──webhook──▶ server.py (FastAPI)
                           ├──▶ Mistral API (chat, classification)
                           ├──▶ utils/google.py  (Calendar + Gmail)
                           ├──▶ utils/digest.py  (morning digest builder)
-                          └──▶ utils/usage.py   (SQLite cost tracker)
+                          ├──▶ utils/calc.py    (safe arithmetic)
+                          ├──▶ utils/web.py     (search + safe page opening)
+                          └──▶ utils/usage.py   (SQLite cost/tool tracker)
                           ▲
 cron-job.org ──POST /digest──┘   (Mon/Wed/Sat 08:00 Europe/Amsterdam)
 ```
@@ -31,7 +34,9 @@ cron-job.org ──POST /digest──┘   (Mon/Wed/Sat 08:00 Europe/Amsterdam)
 | `server.py` | FastAPI app: webhook, agent logic, booking flow, endpoints |
 | `utils/google.py` | Google OAuth token refresh, Calendar events, Gmail reads/writes |
 | `utils/digest.py` | Builds the daily digest text (agenda + classified mail) |
-| `utils/usage.py` | SQLite cost tracker with €1 alert threshold |
+| `utils/calc.py` | AST-whitelist arithmetic evaluator without `eval()` |
+| `utils/web.py` | Provider-independent search, safe URL fetching, extraction, and references |
+| `utils/usage.py` | SQLite cost and tool-call tracker with €1 alert threshold |
 | `fly.toml` | Fly.io deployment config (region `ams`, 256MB, `/data` volume) |
 | `Dockerfile` | Container image for Fly.io (uv + Python 3.12) |
 
@@ -91,6 +96,22 @@ All secrets live in `.env` (never in code or git). Required:
 | `GOOGLE_CLIENT_SECRET` | From your Google Cloud OAuth client |
 | `GOOGLE_REFRESH_TOKEN` | Obtained via `google_oauth_login.py` |
 | `USAGE_DB` | Path to the SQLite usage database (default: `usage.db`) |
+
+### Optional web research
+
+Web tools are disabled by default. Configure `TAVILY_API_KEY` locally or through `fly secrets set`, then explicitly enable the flags you need.
+
+| Variable | Default | Description |
+|---|---|---|
+| `WEB_SEARCH_ENABLED` | `false` | Enable the Tavily-backed `web_search` tool |
+| `WEB_OPEN_URL_ENABLED` | `false` | Enable safe HTML/plain-text page opening |
+| `WEB_SEARCH_PROVIDER` | `tavily` | Search provider behind the stable tool schema |
+| `TAVILY_API_KEY` | unset | Tavily secret; never commit it |
+| `WEB_CHAT_RATE_LIMIT` | `10` | Web calls per chat per rate window |
+| `WEB_GLOBAL_RATE_LIMIT` | `60` | Web calls globally per rate window |
+| `WEB_RATE_WINDOW_SECONDS` | `60` | Rate-limit window in seconds |
+
+Version 1 opens at most two pages per question, returns at most five search results, and does not render JavaScript. See `PLANNING.md` steps 21–22 for the full contract and deferred rendering phase.
 
 ### Telegram webhook (local testing)
 

@@ -23,6 +23,7 @@ CACHEDIR.TAG
 
 # dev-only scripts
 google_oauth_login.py
+google_auth_check.py
 
 #MARKDOWN files
 AGENTS.md

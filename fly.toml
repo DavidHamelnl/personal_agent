@@ -24,6 +24,9 @@ primary_region = 'ams'
   PORT = "8000"
   USAGE_DB = "/data/usage.db"
   MISTRAL_MODEL = "small"
+  WEB_SEARCH_PROVIDER = "tavily"
+  WEB_SEARCH_ENABLED = "true"
+  WEB_OPEN_URL_ENABLED = "true"
 
 [[mounts]]
   source = "agent_data"
