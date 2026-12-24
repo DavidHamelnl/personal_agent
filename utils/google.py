@@ -30,6 +30,7 @@ Expected result: a readable digest of today's agenda + unread mail in your termi
 
 import base64
 import os
+import re
 import sys
 from datetime import datetime, timedelta
 from email.message import EmailMessage
@@ -200,6 +201,18 @@ def get_unread_mail(token: str, max_results: int = 20) -> list:
 def get_week_mails(token: str, max_results: int = 50) -> list:
     """Stap 9b: alle mail van de laatste 7 dagen (voor het maandagse opruimblok)."""
     return _fetch_mail(token, "newer_than:7d", max_results)
+
+
+def search_mail(token: str, query: str, max_results: int = 20) -> list:
+    """Publieke wrapper rond _fetch_mail, voor de list_emails-agenttool.
+    Query's nooit escapen (zie AGENTS.md); de tool bouwt de query in code."""
+    return _fetch_mail(token, query, max_results)
+
+
+def clean_unsubscribe_link(raw: str) -> str:
+    """'<https://...>, <mailto:...>' -> alleen de eerste http(s)-link."""
+    match = re.search(r"https?://[^>,\s]+", raw)
+    return match.group(0) if match else raw.strip()
 
 
 def send_mail(token: str, to: str, subject: str, body: str) -> dict:

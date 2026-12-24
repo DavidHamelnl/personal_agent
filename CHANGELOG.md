@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 2026-12-24
+- **Status:** lokaal getest, nog niet live op Fly; deployen moet nog gebeuren
+- Mail-tools aan de agent toegevoegd: `list_emails` (Gmail zoeken via gestructureerde params; query wordt in code opgebouwd, nooit ge-escaped, max 3 fetches per aanvraag) en `unsubscribe_sender` (stelt alleen voor via CONFIRM_REQUIRED; uitvoering blijft uitsluitend via de code-level confirm-gate in handle_message)
+- Nieuwe module `utils/skills.py` met de DAILY_DIGEST-skill (prompt-fragment) voor ad-hoc digests in de chat; de geplande digest via cron POST /digest blijft deterministisch via utils/digest.py
+- Agent-loop: maximaal 4 tool-iteraties, maar 6 zodra een mail-tool in die aanvraag is aangeroepen (dynamische limiet per request)
+- `kill afzender`-regex uit handle_message verwijderd; unsubscriben loopt nu via het model + de bestaande confirm-gate ("ja, kill <naam>")
+- `utils/google.py`: `search_mail()` en `clean_unsubscribe_link()` publiek gemaakt; bestaande functies ongemoeid
+- Verificatie: compile + functionele tests geslaagd (read-only Gmail-fetch, fetch-budget, confirm-gate met fake afzender zodat er niets verstuurd werd, iteratielimiet 4 vs 6 met gestubd model, regressie op het cron-pad)
+
 ## 2026-12-23
 - **Status:** onderstaande wijzigingen zijn lokaal getest, maar nog niet live op Fly; Fly secrets synchroniseren en deployen moeten nog gebeuren
 - Stap 19: AST-gebaseerde calc-tool zonder `eval()` toegevoegd en in de agent geïntegreerd
